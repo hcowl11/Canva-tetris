@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tetris — Mobile & Desktop</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #0f1720;
+    --muted: #9aa5b1;
+    --accent: #7dd3fc;
+    font-family: Inter, system-ui, sans-serif;
+  }
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--bg);
+    color: #e6eef6;
+  }
+  .wrap {
+    min-height: 100vh;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    padding: 24px;
+    box-sizing: border-box;
+  }
+  .board {
+    background: #081018;
+    padding: 16px;
+    border-radius: 12px;
+    box-shadow: 0 6px 30px rgba(0,0,0,0.7);
+  }
+  canvas {
+    display: block;
+    background: #071018;
+    border-radius: 6px;
+    image-rendering: pixelated;
+  }
+  .sidebar {
+    width: 220px;
+    background: linear-gradient(180deg,#07101a,#0b1720);
+    border-radius: 12px;
+    padding: 14px;
+    box-shadow: 0 6px 30px rgba(0,0,0,0.6);
+    font-size: 14px;
+  }
+  .sidebar h3 {
+    margin: 6px 0 10px;
+    font-size: 16px;
+    color: var(--accent);
+  }
+  .panel {
+    background: rgba(255,255,255,0.02);
+    border-radius: 8px;
+    padding: 10px;
+    margin-bottom: 12px;
+  }
+  .label { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+  .value { font-size: 20px; font-weight: 600; }
+  .controls { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .small { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  footer { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+  /* Touch controls */
+  .touch-controls {
+    display: none;
+    margin-top: 12px;
+    width: 100%;
+    max-width: 240px;
+  }
+  .touch-row {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .touch-btn {
+    flex: 1;
+    background: #1e293b;
+    color: white;
+    font-size: 18px;
+    padding: 12px;
+    border-radius: 8px;
+    border: none;
+    user-select: none;
+  }
+  .touch-btn:active {
+    background: #334155;
+  }
+  @media (max-width: 700px) {
+    .touch-controls { display: block; }
+    .wrap { flex-direction: column; }
+    .sidebar { order: -1; width: 100%; max-width: 240px; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="board">
+      <canvas id="tetris" width="240" height="480"></canvas>
+
+      <!-- Touch buttons -->
+      <div class="touch-controls">
+        <div class="touch-row">
+          <button class="touch-btn" data-action="rotateCCW">⟲</button>
+          <button class="touch-btn" data-action="rotateCW">⟳</button>
+        </div>
+        <div class="touch-row">
+          <button class="touch-btn" data-action="left">←</button>
+          <button class="touch-btn" data-action="right">→</button>
+        </div>
+        <div class="touch-row">
+          <button class="touch-btn" data-action="softDrop">↓</button>
+          <button class="touch-btn" data-action="hardDrop">⤓</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <h3>TETRIS</h3>
+      <div class="panel">
+        <div class="label">Next</div>
+        <canvas id="next" width="100" height="100"></canvas>
+      </div>
+      <div class="panel">
+        <div class="label">Score</div>
+        <div id="score" class="value">0</div>
+        <div class="label">Level</div>
+        <div id="level" class="value">0</div>
+        <div class="label">Lines</div>
+        <div id="lines" class="value">0</div>
+      </div>
+      <div class="panel controls">
+        <div><strong>Controls</strong></div>
+        <div>← / → : Move</div>
+        <div>↑ / x : Rotate CW</div>
+        <div>z : Rotate CCW</div>
+        <div>↓ : Soft drop</div>
+        <div>Space : Hard drop</div>
+        <div class="small">R: Restart</div>
+      </div>
+      <div class="small">Classic scoring. Speed increases with level.</div>
+      <footer>Made with ❤️ in JS</footer>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const COLS = 10, ROWS = 20, BLOCK = 24, START_SPEED = 1000, LINES_PER_LEVEL = 10;
+  const COLORS = {I:'#00f0f0',J:'#0000f0',L:'#f0a000',O:'#f0f000',S:'#00f000',T:'#a000f0',Z:'#f00000','':'#071018'};
+  const SHAPES = {
+    I:[[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+    J:[[1,0,0],[1,1,1],[0,0,0]],
+    L:[[0,0,1],[1,1,1],[0,0,0]],
+    O:[[1,1],[1,1]],
+    S:[[0,1,1],[1,1,0],[0,0,0]],
+    T:[[0,1,0],[1,1,1],[0,0,0]],
+    Z:[[1,1,0],[0,1,1],[0,0,0]]
+  };
+  const canvas = document.getElementById('tetris'), ctx = canvas.getContext('2d');
+  const nextCanvas = document.getElementById('next'), nctx = nextCanvas.getContext('2d');
+  const scoreEl = document.getElementById('score'), levelEl = document.getElementById('level'), linesEl = document.getElementById('lines');
+  let arena, dropCounter, lastTime, dropInterval, running, score, level, lines, bag, nextQueue, player;
+
+  function createMatrix(c,r){return Array.from({length:r},()=>Array(c).fill(''));}
+  function cloneMatrix(m){return m.map(r=>r.slice());}
+  function rotate(m,d=1){const N=m.length,res=Array.from({length:N},()=>Array(N).fill(0));
+    for(let y=0;y<N;y++)for(let x=0;x<N;x++)res[x][y]=m[y][x];
+    if(d>0){res.forEach(r=>r.reverse());}else{res.reverse();}
+    return res;}
+  function createBag(){const b=['I','J','L','O','S','T','Z'];for(let i=b.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]];}return b;}
+  function nextPiece(){if(nextQueue.length===0)nextQueue=createBag();const type=nextQueue.shift();
+    if(nextQueue.length<=2)nextQueue=nextQueue.concat(createBag());
+    const s=SHAPES[type], size=Math.max(s.length,s[0].length,4), mat=Array.from({length:size},()=>Array(size).fill(0));
+    for(let y=0;y<s.length;y++)for(let x=0;x<s[y].length;x++)mat[y][x]=s[y][x]?type:0;
+    return {type,matrix:mat};}
+  function collide(ar,pl){for(let y=0;y<pl.matrix.length;y++)for(let x=0;x<pl.matrix[y].length;x++){if(!pl.matrix[y][x])continue;
+    const ay=pl.pos.y+y,ax=pl.pos.x+x;if(ay>=ROWS||ax<0||ax>=COLS)return true;if(ay>=0&&ar[ay][ax])return true;}return false;}
+  function merge(ar,pl){for(let y=0;y<pl.matrix.length;y++)for(let x=0;x<pl.matrix[y].length;x++){if(pl.matrix[y][x]){const ay=pl.pos.y+y,ax=pl.pos.x+x;if(ay>=0)ar[ay][ax]=pl.type;}}}
+  function clearLines(){let rc=0;for(let y=ROWS-1;y>=0;y--){if(arena[y].every(c=>c!=='')){arena.splice(y,1);arena.unshift(Array(COLS).fill(''));rc++;y++;}}
+    if(rc>0){const pts=[0,100,300,500,800];score+=(pts[rc]||rc*100)*(level+1);lines+=rc;
+      const nl=Math.floor(lines/LINES_PER_LEVEL);if(nl>level){level=nl;dropInterval=Math.max(80,START_SPEED*Math.pow(0.85,level));}
+      updateUI();}}
+  function playerDrop(){player.pos.y++;if(collide(arena,player)){player.pos.y--;merge(arena,player);clearLines();spawn();}dropCounter=0;}
+  function hardDrop(){while(!collide(arena,player))player.pos.y++;player.pos.y--;merge(arena,player);clearLines();spawn();dropCounter=0;}
+  function playerMove(d){player.pos.x+=d;if(collide(arena,player))player.pos.x-=d;}
+  function rotatePlayer(d){const b=cloneMatrix(player.matrix),r=rotate(player.matrix,d);player.matrix=r;
+    for(let k of [0,-1,1,-2,2]){player.pos.x+=k;if(!collide(arena,player))return;player.pos.x-=k;}
+    player.matrix=b;}
+  function drawCell(c,x,y,t){c.fillStyle=COLORS[t]||'#0b1720';c.fillRect(x*BLOCK+1,y*BLOCK+1,BLOCK-2,BLOCK-2);}
+  function draw(){ctx.fillStyle='#071018';ctx.fillRect(0,0,canvas.width,canvas.height);
+    for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){if(arena[y][x])drawCell(ctx,x,y,arena[y][x]);}
+    for(let y=0;y<player.matrix.length;y++)for(let x=0;x<player.matrix[y].length;x++){if(player.matrix[y][x]){const ax=player.pos.x+x,ay=player.pos.y+y;if(ay>=0)drawCell(ctx,ax,ay,player.type);}}}
+  function drawNext(){nctx.clearRect(0,0,nextCanvas.width,nextCanvas.height);
+    const nx=nextQueue[0];if(!nx)return;const s=SHAPES[nx],size=Math.max(s.length,s[0].length,4),mat=Array.from({length:size},()=>Array(size).fill(0));
+    for(let y=0;y<s.length;y++)for(let x=0;x<s[y].length;x++)mat[y][x]=s[y][x]?nx:0;
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){if(mat[y][x]){nctx.fillStyle=COLORS[nx];nctx.fillRect(x*BLOCK+2,y*BLOCK+2,BLOCK-4,BLOCK-4);}}}
+  function updateUI(){scoreEl.textContent=score;levelEl.textContent=level;linesEl.textContent=lines;}
+  function update(t=0){const d=t-lastTime;lastTime=t;if(!running)return;dropCounter+=d;if(dropCounter>dropInterval)playerDrop();draw();requestAnimationFrame(update);}
+  function spawn(){const p=nextPiece();player.matrix=p.matrix;player.type=p.type;player.pos.x=Math.floor((COLS-p.matrix[0].length)/2);player.pos.y=-(p.matrix.length-2);
+    if(collide(arena,player)){running=false;setTimeout(()=>{alert('Game Over — Press OK to restart');resetGame();start();},50);}drawNext();}
+  function resetGame(){arena=createMatrix(COLS,ROWS);bag=createBag();nextQueue=bag.slice();while(nextQueue.length<7)nextQueue=nextQueue.concat(createBag());
+    player={pos:{x:0,y:0},matrix:null,type:null};score=0;level=0;lines=0;dropInterval=START_SPEED;updateUI();}
+  function start(){resetGame();spawn();running=true;lastTime=performance.now();dropCounter=0;requestAnimationFrame(update);}
+
+  // Keyboard
+  document.addEventListener('keydown',e=>{
+    if(!running&&e.code==='KeyR'){start();return;}
+    if(!running)return;
+    if(e.code==='ArrowLeft')playerMove(-1);
+    else if(e.code==='ArrowRight')playerMove(1);
+    else if(e.code==='ArrowDown'){playerDrop();score+=1;updateUI();}
+    else if(e.code==='Space')hardDrop();
+    else if(e.code==='ArrowUp'||e.code==='KeyX')rotatePlayer(1);
+    else if(e.code==='KeyZ')rotatePlayer(-1);
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
+    draw();
+  });
+
+  // Touch buttons
+  document.querySelectorAll('.touch-btn').forEach(btn=>{
+    btn.addEventListener('touchstart',e=>{
+      e.preventDefault();
+      const a=e.target.dataset.action;
+      if(a==='left')playerMove(-1);
+      if(a==='right')playerMove(1);
+      if(a==='rotateCW')rotatePlayer(1);
+      if(a==='rotateCCW')rotatePlayer(-1);
+      if(a==='softDrop'){playerDrop();score+=1;updateUI();}
+      if(a==='hardDrop')hardDrop();
+      draw();
+    });
+  });
+
+  // Swipe & tap gestures
+  let startX=0,startY=0,swipeTime=0;
+  canvas.addEventListener('touchstart',e=>{
+    const t=e.touches[0];
+    startX=t.clientX; startY=t.clientY;
+    swipeTime=Date.now();
+  });
+  canvas.addEventListener('touchend',e=>{
+    const dx=e.changedTouches[0].clientX - startX;
+    const dy=e.changedTouches[0].clientY - startY;
+    const dt=Date.now()-swipeTime;
+    const absX=Math.abs(dx), absY=Math.abs(dy);
+    if(Math.max(absX,absY)<20 && dt<200){ // tap
+      rotatePlayer(1);
+    } else if(absX>absY){
+      if(dx>20) playerMove(1);
+      else if(dx<-20) playerMove(-1);
+    } else {
+      if(dy>20){ playerDrop(); score+=1; updateUI(); }
+      else if(dy<-20){ hardDrop(); }
+    }
+    draw();
+  });
+
+  start();
+})();
+</script>
+</body>
+</html>
